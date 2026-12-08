@@ -232,6 +232,11 @@ def test_duplicate_write_is_not_dispatched_twice_and_logs_reason(tmp_path: Path,
         return original(**kwargs)
 
     monkeypatch.setattr(server_module, "resolve_route", tracked_route)
+    # The server logger does not propagate to pytest's root capture handler.
+    # Capture it directly and restore its handlers after this test.
+    api_logger = logging.getLogger("real_stack.api")
+    monkeypatch.setattr(api_logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(api_logger, "propagate", False)
     headers = {"Authorization": build_hawk_authorization(
         user=user, path="/user/scene/order", timestamp=int(time.time()), nonce="oem-write-retry",
     )}
