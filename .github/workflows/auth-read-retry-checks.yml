@@ -1,0 +1,75 @@
+name: Authentication retry validation
+
+on:
+  push:
+    branches: [ci/auth-read-retries-20261210]
+    paths: ['.github/workflows/auth-read-retry-checks.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: auth-read-retries-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 57442d76f52e1754d2044fed78878595254b7251
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: |
+          set -o pipefail
+          uv sync --locked --extra dev 2>&1 | tee environment.log
+      - name: Run complete Python suite
+        run: |
+          set -o pipefail
+          uv run pytest -q --junitxml=test-results.xml 2>&1 | tee pytest.log
+      - name: Publish results on the tested source commit
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.existsSync('pytest.log')
+              ? fs.readFileSync('pytest.log', 'utf8')
+              : fs.existsSync('environment.log')
+                ? fs.readFileSync('environment.log', 'utf8')
+                : 'Test environment did not start.';
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              head_sha: '57442d76f52e1754d2044fed78878595254b7251',
+              name: 'Auth retry / Python ${{ matrix.python }}',
+              status: 'completed',
+              conclusion: '${{ job.status }}' === 'success' ? 'success' : 'failure',
+              output: {
+                title: 'Complete Python suite on 57442d76',
+                summary: report.slice(-55000)
+              }
+            });
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: auth-retry-python-${{ matrix.python }}
+          path: |
+            environment.log
+            pytest.log
+            test-results.xml
+          if-no-files-found: ignore
